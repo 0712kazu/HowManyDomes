@@ -1,0 +1,33 @@
+日本の遊園地・テーマパーク — OpenStreetMap抽出
+
+出典 © OpenStreetMap contributors。Open Database License (ODbL) 1.0。
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+
+OSMデータ基準時刻 2026-11-26 19:14:26 JST (2026-11-26T10:14:26Z)
+国境検索用エリア基準時刻 2026-11-26 17:09:39 JST (2026-11-26T08:09:39Z)
+取得先 Overpass API https://maps.mail.ru/osm/tools/overpass/api/interpreter
+
+抽出範囲 OSMの日本の行政エリア（boundary=administrative、admin_level=2、ISO3166-1=JP）
+抽出条件 tourism または leisure の値が theme_park または amusement_park
+今回の該当OSMオブジェクト402件はすべて tourism=theme_park。
+個別の遊具など、抽出条件に該当しない施設は対象外です。
+
+GeoPackageのレイヤー
+  park_boundaries  285件  マルチポリゴン
+  park_points      115件  ポイント
+  park_lines         1件  マルチライン
+  unresolved         1件  ジオメトリなしの属性テーブル
+
+空間レイヤーの座標参照系はWGS 84（EPSG:4326）。
+境界の area_m2 は、OSMの輪郭からWGS 84楕円体上で計算した概算面積（平方メートル）。
+営業状態や運営会社公表の面積・範囲との一致は未確認です。
+
+osm_refは元のOSMオブジェクト種別とID、osm_urlはその参照先、
+tags_jsonは取得時のOSMタグ一式です。元データは施設単位で名寄せしていません。
+同じ施設を表す点と面や、施設内の別オブジェクトを含む場合があります。
+
+開いた線は閉じていません。unresolvedの1件はtype=siteのrelation/2573768で、
+明示された外周を持たないため、元のメンバーをmembers_jsonに保存しています。
+
+再取得に使うOverpass QLは同梱のosm-theme-parks-japan.overpassqlを参照してください。

@@ -3,16 +3,24 @@ import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, placeDomes, spriteS
 const get = id => document.getElementById(id);
 const query = get('query');
 const suggestions = get('suggestions');
+const parkBrowser = get('park-browser');
+const parkPrefecture = get('park-prefecture');
+const parkList = get('parks-by-prefecture');
 const toggle = get('show-domes');
-const municipalityMode = get('municipality-mode');
+const nameMode = get('name-mode');
 const areaMode = get('area-mode');
 const areaForm = get('area-panel');
-const appState = { mode: 'municipality', selected: null, areaResult: null, overlay: { municipality: true, area: true } };
+const appState = { mode: 'name', selected: null, areaResult: null, overlay: { name: true, area: true } };
 const formatArea = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
 const formatCount = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
 const compactNumber = new Intl.NumberFormat('ja-JP', { maximumSignificantDigits: 8 });
 const areaText = n => n >= 10_000 ? `${formatArea.format(n / 1_000_000)} km²` : `${compactNumber.format(n)} m²`;
-const normalize = text => text.normalize('NFKC').trim().replace(/[\s()・]/g, '').replace(/[ァ-ヶ]/g, kana => String.fromCharCode(kana.charCodeAt(0) - 0x60));
+const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s()・.\-]/g, '')
+  .replace(/[ァ-ヶ]/g, kana => String.fromCharCode(kana.charCodeAt(0) - 0x60));
+const isPark = item => item.kind === 'park';
+const placeContext = item => isPark(item)
+  ? item.locations.map(({ prefecture, municipality }) => `${prefecture} ${municipality}`).join('／')
+  : item.prefecture;
 
 async function json(url) {
   const response = await fetch(url);
@@ -21,9 +29,11 @@ async function json(url) {
 }
 
 let municipalities = [];
+let parks = [];
 let matches = [];
 let activeSuggestion = -1;
 let composing = false;
+const parksByPrefecture = new Map();
 
 function closeSuggestions() {
   matches = [];
@@ -33,20 +43,56 @@ function closeSuggestions() {
   query.removeAttribute('aria-activedescendant');
 }
 
-function selectMunicipality(item) {
+function selectPlace(item) {
   appState.selected = item;
   query.value = item.name;
   closeSuggestions();
+  parkBrowser.open = false;
   get('search-message').textContent = '';
   showResult();
 }
+
+function prepareParkBrowser() {
+  const byName = new Intl.Collator('ja');
+  for (const park of parks) {
+    const regions = new Map(park.locations.map(location => [location.prefCode, location.prefecture]));
+    for (const [code, prefecture] of regions) {
+      if (!parksByPrefecture.has(code)) parksByPrefecture.set(code, { prefecture, facilities: [] });
+      parksByPrefecture.get(code).facilities.push(park);
+    }
+  }
+  for (const [code, { prefecture, facilities }] of [...parksByPrefecture].sort(([a], [b]) => a.localeCompare(b))) {
+    facilities.sort((a, b) => byName.compare(a.name, b.name));
+    parkPrefecture.add(new Option(`${prefecture}（${facilities.length}件）`, code));
+  }
+  parkBrowser.hidden = !parksByPrefecture.size;
+}
+
+parkPrefecture.addEventListener('change', () => {
+  const group = parksByPrefecture.get(parkPrefecture.value);
+  get('park-browse-count').textContent = group ? `${group.facilities.length}件の施設` : '';
+  parkList.replaceChildren(...(group?.facilities ?? []).map(park => {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    const location = document.createElement('small');
+    location.textContent = placeContext(park);
+    button.append(park.name, location);
+    button.addEventListener('click', () => {
+      selectPlace(park);
+      parkBrowser.querySelector('summary').focus({ preventScroll: true });
+    });
+    row.append(button);
+    return row;
+  }));
+});
 
 function findMatches() {
   const term = normalize(query.value);
   closeSuggestions();
   get('search-message').textContent = '';
   if (!term) return;
-  matches = municipalities
+  matches = [...municipalities, ...parks]
     .map(item => ({ item, rank: item.searchKeys.reduce((rank, key) => {
       const index = key.indexOf(term);
       return index < 0 ? rank : Math.min(rank, key === term ? 0 : index === 0 ? 1 : 2);
@@ -56,19 +102,19 @@ function findMatches() {
     .slice(0, 8)
     .map(match => match.item);
   if (!matches.length) {
-    get('search-message').textContent = '一致する自治体が見つかりません。';
+    get('search-message').textContent = '一致する自治体・施設が見つかりません。';
     return;
   }
   suggestions.replaceChildren(...matches.map((item, index) => {
     const option = document.createElement('li');
-    option.id = `municipality-suggestion-${index}`;
+    option.id = `place-suggestion-${index}`;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
-    const prefecture = document.createElement('small');
-    prefecture.textContent = item.prefecture;
-    option.append(item.name, prefecture);
+    const context = document.createElement('small');
+    context.textContent = placeContext(item);
+    option.append(item.name, context);
     option.addEventListener('pointerdown', event => event.preventDefault());
-    option.addEventListener('click', () => selectMunicipality(item));
+    option.addEventListener('click', () => selectPlace(item));
     return option;
   }));
   suggestions.hidden = false;
@@ -95,22 +141,22 @@ query.addEventListener('keydown', event => {
     query.setAttribute('aria-activedescendant', suggestions.children[activeSuggestion].id);
   } else if (event.key === 'Enter' && matches.length) {
     event.preventDefault();
-    selectMunicipality(matches[Math.max(0, activeSuggestion)]);
+    selectPlace(matches[Math.max(0, activeSuggestion)]);
   }
 });
 
 function setMode(mode) {
   appState.mode = mode;
   const byArea = mode === 'area';
-  municipalityMode.setAttribute('aria-pressed', String(!byArea));
+  nameMode.setAttribute('aria-pressed', String(!byArea));
   areaMode.setAttribute('aria-pressed', String(byArea));
-  get('municipality-panel').hidden = byArea;
+  get('name-panel').hidden = byArea;
   areaForm.hidden = !byArea;
   closeSuggestions();
   if (byArea && !appState.areaResult && municipalities.length) compareArea();
   else showResult();
 }
-municipalityMode.addEventListener('click', () => setMode('municipality'));
+nameMode.addEventListener('click', () => setMode('name'));
 areaMode.addEventListener('click', () => setMode('area'));
 
 function compareArea() {
@@ -136,12 +182,14 @@ function setMapStatus(message) {
 }
 
 const L = window.L;
+const municipalityAttribution = '<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土数値情報（行政区域）</a>';
+const parkAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const map = L && L.map('map', { zoomControl: false, zoomAnimation: false, minZoom: 5, maxZoom: 19, zoomSnap: 0.25 });
 if (map) {
   map.setView([36.6, 138], 5);
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
     maxNativeZoom: 18, maxZoom: 19,
-    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院地図</a> · <a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土数値情報（行政区域）</a>',
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院地図</a>',
   }).addTo(map);
   L.control.zoom({ position: 'topright', zoomInTitle: '拡大', zoomOutTitle: '縮小' }).addTo(map);
   L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
@@ -201,16 +249,17 @@ function paintDomes() {
   }
 }
 
-const boundariesByPrefecture = new Map();
-function getBoundaries(prefCode) {
-  if (!boundariesByPrefecture.has(prefCode)) {
-    const loaded = json(`./data/${prefCode}.geojson`).catch(error => {
-      boundariesByPrefecture.delete(prefCode);
+const boundaryCollections = new Map();
+function getBoundaries(item) {
+  const url = isPark(item) ? './data/osm-theme-parks/boundaries.geojson' : `./data/${item.prefCode}.geojson`;
+  if (!boundaryCollections.has(url)) {
+    const loaded = json(url).catch(error => {
+      boundaryCollections.delete(url);
       throw error;
     });
-    boundariesByPrefecture.set(prefCode, loaded);
+    boundaryCollections.set(url, loaded);
   }
-  return boundariesByPrefecture.get(prefCode);
+  return boundaryCollections.get(url);
 }
 
 let currentOutline;
@@ -237,7 +286,7 @@ function updateDomes() {
   const count = Math.min(MAX_DRAWN_DOMES, Math.round(renderedArea / DOME_AREA));
   const bounds = currentOutline.getBounds();
   const center = map.project(bounds.getCenter(), REFERENCE_ZOOM);
-  positions = placeDomes(projectedCoordinates(currentGeometry.feature), [center.x, center.y], count, currentGeometry.municipalityArea)
+  positions = placeDomes(projectedCoordinates(currentGeometry.feature), [center.x, center.y], count, currentGeometry.boundaryArea)
     .map(([x, y]) => ({ x, y, ...spriteSize(y) }));
   currentGeometry.area = renderedArea;
   currentGeometry.positionsReady = true;
@@ -259,17 +308,19 @@ async function updateMap(item, area) {
   positions = [];
   renderedArea = area;
   schedulePaint();
-  setMapStatus('自治体の境界を読み込んでいます…');
+  setMapStatus('輪郭を読み込んでいます…');
   try {
-    const boundaries = await getBoundaries(item.prefCode);
+    const boundaries = await getBoundaries(item);
     if (ticket !== requestId) return;
-    const feature = boundaries.features.find(row => row.properties.code === item.code);
-    if (!feature) throw new Error(`Boundary unavailable: ${item.code}`);
+    const park = isPark(item);
+    const feature = boundaries.features.find(row => park ? row.properties.id === item.id : row.properties.code === item.code);
+    if (!feature) throw new Error(`Boundary unavailable: ${item.id ?? item.code}`);
     currentOutline = L.geoJSON(feature, {
       pane: 'boundary', interactive: false,
+      attribution: park ? parkAttribution : municipalityAttribution,
       style: { color: '#194fd2', weight: 2.6, opacity: 0.88, fillColor: '#81aff8', fillOpacity: 0.15 },
     }).addTo(map);
-    currentGeometry = { feature, municipalityArea: item.area };
+    currentGeometry = { feature, boundaryArea: item.area };
     updateDomes();
     const fit = currentOutline.getBounds();
     if (toggle.checked && area > item.area * 1.16) {
@@ -279,7 +330,7 @@ async function updateMap(item, area) {
     setMapStatus('');
   } catch (error) {
     if (ticket !== requestId) return;
-    setMapStatus('この自治体の地図を表示できませんでした。');
+    setMapStatus('選んだ場所の輪郭を表示できませんでした。');
     console.error(error);
   }
 }
@@ -301,10 +352,14 @@ function showResult() {
   const equivalents = area / DOME_AREA;
   const rounded = Math.round(equivalents);
   get('result-kicker').hidden = !byArea;
-  get('prefecture').textContent = item.prefecture;
-  get('name').textContent = item.name;
+  get('result-context').textContent = placeContext(item);
+  const name = get('name');
+  name.textContent = item.name;
+  name.classList.toggle('park-name', isPark(item));
   get('place-area').textContent = areaText(item.area);
   get('difference').textContent = byArea ? `差 ${areaText(comparison.nearest[0].difference)}` : '';
+  get('park-source').hidden = !isPark(item);
+  if (isPark(item)) get('park-source-link').href = `https://www.openstreetmap.org/${item.id}`;
   get('conversion-label').textContent = byArea ? '入力した面積の東京ドーム換算' : '東京ドーム';
   const useFraction = byArea || equivalents < 1;
   get('dome-prefix').textContent = equivalents < 0.005 ? '' : '約';
@@ -323,6 +378,17 @@ function showResult() {
   }
   updateMap(item, area);
 }
+
+void json('./data/osm-theme-parks/index.json').then(items => {
+  parks = items.map(item => ({ ...item, kind: 'park', searchKeys: [item.name, ...item.aliases].map(normalize) }));
+  prepareParkBrowser();
+  if (document.activeElement === query && !composing && query.value !== appState.selected?.name) findMatches();
+}).catch(error => {
+  const status = get('park-search-status');
+  status.textContent = '施設データを読み込めませんでした。自治体は検索できます。';
+  status.hidden = false;
+  console.error(error);
+});
 
 try {
   municipalities = (await json('./data/municipalities.json')).map(item => ({

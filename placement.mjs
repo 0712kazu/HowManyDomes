@@ -85,9 +85,9 @@ function openGrid(count, [cx, cy]) {
 
 // Centers are sampled inside the boundary, with no inset. The artwork is
 // allowed to cross the edge. Count and sprite size are independent of packing.
-export function placeDomes(polygons, center, count, municipalityArea) {
+export function placeDomes(polygons, center, count, boundaryArea) {
   if (!count) return [];
-  if (!polygons.length || count * DOME_AREA > municipalityArea * 1.16) return openGrid(count, center);
+  if (!polygons.length || count * DOME_AREA > boundaryArea * 1.16) return openGrid(count, center);
 
   const [cx, cy] = center;
   const angle = 10 * Math.PI / 180;
