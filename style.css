@@ -61,6 +61,8 @@ nav button[aria-pressed="true"] { background: var(--ink); color: white; }
 .muted:empty, .error:empty { display: none; }
 .error { color: #a52b36; }
 #search-message, #park-search-status, #area-error, #initial-status { margin-top: 8px; }
+.search-credit { margin-top: 8px; font-size: 12px; }
+.search-credit a, .data-sources a { color: var(--accent); }
 .result { margin-top: 26px; padding-top: 21px; border-top: 1px solid var(--line); }
 .place h2 { margin: 4px 0; font-size: clamp(30px, 4.1vw, 51px); line-height: 1.14; font-weight: 850; overflow-wrap: anywhere; }
 .place h2.park-name { font-size: clamp(25px, 2.6vw, 34px); line-height: 1.2; }
@@ -81,6 +83,11 @@ nav button[aria-pressed="true"] { background: var(--ink); color: white; }
 .nearby summary { cursor: pointer; }
 .nearby ol { padding-left: 20px; }
 .nearby li { margin: 5px 0; }
+.data-sources { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.data-sources summary { width: fit-content; padding: 5px 0; color: var(--accent); font-weight: 740; cursor: pointer; }
+.data-sources dl { margin: 8px 0 0; line-height: 1.65; overflow-wrap: anywhere; }
+.data-sources dt { margin-top: 9px; font-weight: 740; }
+.data-sources dd { margin: 2px 0 0; color: var(--muted); }
 .map-panel { position: relative; min-height: 520px; isolation: isolate; }
 #map { position: absolute; inset: 0; background: #eef1e9; }
 .leaflet-tile-pane { opacity: .81; }

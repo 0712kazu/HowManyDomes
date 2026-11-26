@@ -182,14 +182,14 @@ function setMapStatus(message) {
 }
 
 const L = window.L;
-const municipalityAttribution = '<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土数値情報（行政区域）</a>';
+const municipalityAttribution = '<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土交通省・国土数値情報（行政区域）</a>';
 const parkAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const map = L && L.map('map', { zoomControl: false, zoomAnimation: false, minZoom: 5, maxZoom: 19, zoomSnap: 0.25 });
 if (map) {
   map.setView([36.6, 138], 5);
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
     maxNativeZoom: 18, maxZoom: 19,
-    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院地図</a>',
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html#pale">国土地理院（淡色地図）</a>',
   }).addTo(map);
   L.control.zoom({ position: 'topright', zoomInTitle: '拡大', zoomOutTitle: '縮小' }).addTo(map);
   L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
@@ -296,7 +296,7 @@ function updateDomes() {
 function overlayNote(count) {
   if (count < 1) return '東京ドーム1個未満のため、ドームの絵は表示されません。';
   if (count > MAX_DRAWN_DOMES) return `地図上では最大${formatCount.format(MAX_DRAWN_DOMES)}個を表示します。`;
-  return '絵のシルエット1個が46,755 m²相当。一部は重なり・はみ出しあり。';
+  return '';
 }
 
 async function updateMap(item, area) {

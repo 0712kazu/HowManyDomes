@@ -30,6 +30,7 @@
         </div>
         <p id="search-message" class="muted" role="status"></p>
         <p id="park-search-status" class="muted" role="status" hidden></p>
+        <p class="search-credit muted">施設データ <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p>
         <details id="park-browser" class="park-browser" hidden>
           <summary>都道府県から施設を探す</summary>
           <label class="field-label" for="park-prefecture">都道府県</label>
@@ -68,11 +69,40 @@
       </section>
       <div id="overlay-panel" class="overlay-panel" hidden>
         <label class="overlay-switch"><input id="show-domes" type="checkbox" checked>地図にドームを重ねる</label>
-        <p id="overlay-note" class="muted">絵のシルエット1個が46,755 m²相当。一部は重なり・はみ出しあり。</p>
+        <p id="overlay-note" class="muted" role="status"></p>
       </div>
       <details id="nearby" class="nearby" hidden>
         <summary>面積の近い自治体を見る</summary>
         <ol id="nearby-list"></ol>
+      </details>
+      <details id="data-sources" class="data-sources">
+        <summary>利用データ・ライセンス</summary>
+        <dl>
+          <dt>遊園地・テーマパーク</dt>
+          <dd>
+            <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
+            （<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>）。
+            2026年11月26日の抽出データを使い、施設の輪郭から面積を計算しています。
+            <a href="./data/osm-theme-parks/boundaries.geojson" download>アプリ用の境界</a>・
+            <a href="./data/osm-theme-parks/index.json" download>施設一覧</a>・
+            <a href="./data/osm-theme-parks/osm-theme-parks-japan.gpkg" download>抽出データ（GeoPackage）</a>・
+            <a href="./data/osm-theme-parks/osm-theme-parks-japan-notes.txt">抽出条件</a>。
+          </dd>
+          <dt>自治体の境界・施設の所在地</dt>
+          <dd>
+            国土交通省の<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土数値情報・行政区域データ（N03、2026年版）</a>
+            （<a href="https://creativecommons.org/licenses/by/4.0/deed.ja">CC BY 4.0</a>）を簡略化して使用しています。
+            施設の所在地は、この行政区域とOSMの施設輪郭を照合して付けています。
+          </dd>
+          <dt>自治体の面積</dt>
+          <dd><a href="https://github.com/0712kazu/HowManyDomes/blob/d0f58e51b5354b2cc6e25baeb119156785d179c6/index.html">従来版の面積表（2025年1月時点）</a>を引き継いでいます。</dd>
+          <dt>背景地図</dt>
+          <dd>国土地理院の<a href="https://maps.gsi.go.jp/development/ichiran.html#pale">地理院タイル（淡色地図）</a>を表示しています。</dd>
+          <dt>東京ドームの換算基準</dt>
+          <dd><a href="https://www.tokyo-dome.co.jp/dome/about">東京ドーム公式の施設概要</a>に掲載されている建築面積46,755 m²を1個分としています。</dd>
+          <dt>地図上のドームの描き方</dt>
+          <dd>イラスト1個のシルエットが換算基準の面積に相当するように描画しています。配置によって、絵が重なったり、輪郭からはみ出したりします。</dd>
+        </dl>
       </details>
       <noscript><p>このページを使うにはJavaScriptを有効にしてください。</p></noscript>
     </aside>
