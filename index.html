@@ -25,20 +25,38 @@
         <label class="field-label" for="query">自治体・施設名で検索</label>
         <div class="search-box">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
-          <input id="query" type="search" placeholder="例：舟橋村、ディズニーランド、USJ" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" disabled>
-          <ul id="suggestions" role="listbox" aria-label="検索候補" hidden></ul>
+          <input id="query" type="search" placeholder="例：舟橋村、USJ、鈴鹿サーキット" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" disabled>
+          <div id="suggestion-panel" class="suggestion-panel" hidden>
+            <ul id="suggestions" role="listbox" aria-label="検索候補"></ul>
+            <button id="search-more" class="text-button" type="button" hidden>一致する施設を一覧で見る</button>
+          </div>
         </div>
         <p id="search-message" class="muted" role="status"></p>
-        <p id="park-search-status" class="muted" role="status" hidden></p>
+        <p id="facility-search-status" class="muted" role="status" hidden></p>
         <p class="search-credit muted">施設データ <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></p>
-        <details id="park-browser" class="park-browser" hidden>
-          <summary>都道府県から施設を探す</summary>
-          <label class="field-label" for="park-prefecture">都道府県</label>
-          <select id="park-prefecture" aria-controls="parks-by-prefecture">
-            <option value="">都道府県を選択</option>
-          </select>
-          <p id="park-browse-count" class="muted" role="status"></p>
-          <ul id="parks-by-prefecture" aria-label="選択した都道府県の施設"></ul>
+        <details id="facility-browser" class="facility-browser" hidden>
+          <summary>都道府県から施設を探す <span id="filter-mark" hidden>絞り込み中</span></summary>
+          <div class="facility-filters">
+            <div>
+              <label class="field-label" for="facility-prefecture">都道府県</label>
+              <select id="facility-prefecture" aria-controls="facility-list"><option value="">すべての都道府県</option></select>
+            </div>
+            <div>
+              <label class="field-label" for="facility-municipality">市区町村</label>
+              <select id="facility-municipality" aria-controls="facility-list" disabled><option value="">先に都道府県を選択</option></select>
+            </div>
+            <div>
+              <label class="field-label" for="facility-category">カテゴリー</label>
+              <select id="facility-category" aria-controls="facility-list"><option value="">すべてのカテゴリー</option></select>
+            </div>
+          </div>
+          <button id="clear-filters" class="text-button" type="button" hidden>絞り込みを解除</button>
+          <p id="facility-browse-count" class="muted" role="status"></p>
+          <ul id="facility-list" aria-label="条件に合う施設"></ul>
+          <div id="facility-pages" class="facility-pages" hidden>
+            <button id="facility-prev" type="button">前のページ</button>
+            <button id="facility-next" type="button">次のページ</button>
+          </div>
         </details>
       </section>
       <form id="area-panel" hidden>
@@ -58,6 +76,8 @@
           <p id="result-kicker" class="muted" hidden>面積が最も近い自治体</p>
           <p id="result-context" class="muted"></p>
           <h2 id="name"></h2>
+          <p id="result-category" class="muted"></p>
+          <p id="boundary-review" class="boundary-review" hidden>輪郭確認中</p>
           <p id="place-area" class="place-area"></p>
           <p id="difference" class="muted"></p>
           <p id="park-source" class="muted" hidden>面積は<a id="park-source-link" href="https://www.openstreetmap.org/" target="_blank" rel="noopener noreferrer">OpenStreetMapの輪郭</a>から計算</p>
@@ -78,13 +98,15 @@
       <details id="data-sources" class="data-sources">
         <summary>利用データ・ライセンス</summary>
         <dl>
-          <dt>遊園地・テーマパーク</dt>
+          <dt>施設の輪郭</dt>
           <dd>
             <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>
             （<a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>）。
-            2026年11月26日の抽出データを使い、施設の輪郭から面積を計算しています。
-            <a href="./data/osm-theme-parks/boundaries.geojson" download>アプリ用の境界</a>・
-            <a href="./data/osm-theme-parks/index.json" download>施設一覧</a>・
+            遊園地・テーマパークは2026年11月26日の抽出分です。
+            公園・空港などの11カテゴリーは、2026年11月27日06:21 JST時点の<a href="https://download.geofabrik.de/asia/japan.html">Geofabrik日本版</a>から抽出した、名前があり1ha以上の16,782件です。
+            面積はOSM輪郭から計算し、「輪郭確認中」は重複の疑いがある候補です。
+            <a href="./data/osm-facilities/index.json" download>追加施設の索引</a>・
+            <a href="./data/osm-theme-parks/boundaries.geojson" download>テーマパークの境界</a>・
             <a href="./data/osm-theme-parks/osm-theme-parks-japan.gpkg" download>抽出データ（GeoPackage）</a>・
             <a href="./data/osm-theme-parks/osm-theme-parks-japan-notes.txt">抽出条件</a>。
           </dd>

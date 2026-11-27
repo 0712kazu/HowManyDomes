@@ -40,32 +40,42 @@ nav button[aria-pressed="true"] { background: var(--ink); color: white; }
 .search-box input, .area-box input { flex: 1; width: 100%; min-width: 0; border: 0; background: transparent; padding: 12px 0; font-size: 16px; }
 .search-box input:focus, .area-box input:focus { outline: none; }
 .search-box input::placeholder { font-size: 13px; }
-#suggestions { position: absolute; top: calc(100% + 4px); inset-inline: -1px; z-index: 20; list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 10px 30px #152d4f22; }
+.suggestion-panel { position: absolute; top: calc(100% + 4px); inset-inline: -1px; z-index: 20; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: #fff; box-shadow: 0 10px 30px #152d4f22; }
+#suggestions { max-height: 280px; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+#search-more { width: 100%; padding: 7px 9px; border-top: 1px solid var(--line); }
 #suggestions [role="option"] { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding: 9px; border-radius: 6px; cursor: pointer; font-weight: 750; font-size: 14px; }
 #suggestions [role="option"]:hover, #suggestions [aria-selected="true"] { background: #eaf1ff; }
 #suggestions small { color: var(--muted); font-size: 12px; }
-.park-browser { margin-top: 13px; color: var(--ink); font-size: 14px; }
-.park-browser summary { width: fit-content; padding: 6px 0; color: var(--accent); font-weight: 740; cursor: pointer; }
-.park-browser .field-label { margin: 9px 0 6px; font-size: 13px; }
-.park-browser select { width: 100%; min-width: 0; padding: 9px; border: 1px solid #aabbd2; border-radius: 8px; background: #fff; font-size: 16px; }
-#park-browse-count { margin-top: 6px; }
-#parks-by-prefecture { max-height: 220px; overflow-y: auto; margin: 5px 0 0; padding: 3px; list-style: none; }
-#parks-by-prefecture:empty { display: none; }
-#parks-by-prefecture button { width: 100%; min-height: 44px; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; text-align: start; font-weight: 700; overflow-wrap: anywhere; }
-#parks-by-prefecture button:hover { background: #eaf1ff; }
-#parks-by-prefecture button small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+.facility-browser { margin-top: 13px; color: var(--ink); font-size: 14px; }
+.facility-browser summary { width: fit-content; padding: 6px 0; color: var(--accent); font-weight: 740; cursor: pointer; }
+.facility-browser .field-label { margin: 0 0 5px; font-size: 13px; }
+.facility-browser select { width: 100%; min-width: 0; padding: 7px; border: 1px solid #aabbd2; border-radius: 8px; background: #fff; font-size: 16px; }
+.facility-filters { display: grid; gap: 7px; margin-top: 8px; }
+.text-button { border: 0; background: transparent; color: var(--accent); padding: 6px 0; font-size: 13px; font-weight: 680; text-align: start; }
+.text-button:hover { text-decoration: underline; }
+#filter-mark, .boundary-review { color: #78521b; background: #fcf3e2; border-radius: 4px; padding: 1px 5px; font-size: 11px; font-weight: 690; }
+.boundary-review { width: fit-content; margin: 4px 0; }
+#facility-browse-count { margin-top: 7px; }
+#facility-list { max-height: 235px; overflow-y: auto; margin: 5px 0 0; padding: 3px; list-style: none; }
+#facility-list:empty { display: none; }
+#facility-list button { width: 100%; min-height: 44px; padding: 7px 8px; border: 0; border-radius: 6px; background: transparent; text-align: start; font-weight: 700; overflow-wrap: anywhere; }
+#facility-list button:hover { background: #eaf1ff; }
+#facility-list button small { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
+.facility-pages { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; }
+.facility-pages button { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+.facility-pages button:disabled { cursor: default; }
 .area-box { padding-right: 5px; }
 .area-box select { border: 0; background: transparent; font-size: 14px; }
 .submit { border: 0; border-radius: 7px; background: var(--accent); color: #fff; padding: 8px 10px; font-size: 13px; font-weight: 750; }
 .muted, .error { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .muted:empty, .error:empty { display: none; }
 .error { color: #a52b36; }
-#search-message, #park-search-status, #area-error, #initial-status { margin-top: 8px; }
+#search-message, #facility-search-status, #area-error, #initial-status { margin-top: 8px; }
 .search-credit { margin-top: 8px; font-size: 12px; }
 .search-credit a, .data-sources a { color: var(--accent); }
 .result { margin-top: 26px; padding-top: 21px; border-top: 1px solid var(--line); }
 .place h2 { margin: 4px 0; font-size: clamp(30px, 4.1vw, 51px); line-height: 1.14; font-weight: 850; overflow-wrap: anywhere; }
-.place h2.park-name { font-size: clamp(25px, 2.6vw, 34px); line-height: 1.2; }
+.place h2.facility-name { font-size: clamp(25px, 2.6vw, 34px); line-height: 1.2; }
 .place-area { font-weight: 760; font-variant-numeric: tabular-nums; }
 #result-kicker { margin-bottom: 7px; font-weight: 750; color: var(--accent); }
 #difference { margin-top: 4px; }

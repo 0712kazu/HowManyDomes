@@ -3,9 +3,13 @@ import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, placeDomes, spriteS
 const get = id => document.getElementById(id);
 const query = get('query');
 const suggestions = get('suggestions');
-const parkBrowser = get('park-browser');
-const parkPrefecture = get('park-prefecture');
-const parkList = get('parks-by-prefecture');
+const suggestionPanel = get('suggestion-panel');
+const facilityBrowser = get('facility-browser');
+const prefectureFilter = get('facility-prefecture');
+const municipalityFilter = get('facility-municipality');
+const categoryFilter = get('facility-category');
+const facilityList = get('facility-list');
+const searchMore = get('search-more');
 const toggle = get('show-domes');
 const nameMode = get('name-mode');
 const areaMode = get('area-mode');
@@ -17,10 +21,16 @@ const compactNumber = new Intl.NumberFormat('ja-JP', { maximumSignificantDigits:
 const areaText = n => n >= 10_000 ? `${formatArea.format(n / 1_000_000)} km²` : `${compactNumber.format(n)} m²`;
 const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s()・.\-]/g, '')
   .replace(/[ァ-ヶ]/g, kana => String.fromCharCode(kana.charCodeAt(0) - 0x60));
-const isPark = item => item.kind === 'park';
-const placeContext = item => isPark(item)
-  ? item.locations.map(({ prefecture, municipality }) => `${prefecture} ${municipality}`).join('／')
+const isFacility = item => Boolean(item.kind);
+const locationLabel = ({ prefecture, municipality, ward }) => `${prefecture} ${municipality}${ward ? ' ' + ward : ''}`;
+const placeContext = item => isFacility(item)
+  ? item.locations.map(locationLabel).join('／')
   : item.prefecture;
+const description = item => [placeContext(item), item.categoryLabel, item.review && '輪郭確認中'].filter(Boolean).join(' · ');
+const PAGE_SIZE = 30;
+const prefRegions = new Map();
+const facilityCategories = new Map();
+const byName = new Intl.Collator('ja', { numeric: true });
 
 async function json(url) {
   const response = await fetch(url);
@@ -29,16 +39,17 @@ async function json(url) {
 }
 
 let municipalities = [];
-let parks = [];
+let facilities = [];
 let matches = [];
 let activeSuggestion = -1;
 let composing = false;
-const parksByPrefecture = new Map();
+let browseTerm = '';
+let browsePage = 0;
 
 function closeSuggestions() {
   matches = [];
   activeSuggestion = -1;
-  suggestions.hidden = true;
+  suggestionPanel.hidden = true;
   query.setAttribute('aria-expanded', 'false');
   query.removeAttribute('aria-activedescendant');
 }
@@ -47,60 +58,134 @@ function selectPlace(item) {
   appState.selected = item;
   query.value = item.name;
   closeSuggestions();
-  parkBrowser.open = false;
+  facilityBrowser.open = false;
+  searchMore.hidden = true;
   get('search-message').textContent = '';
   showResult();
 }
 
-function prepareParkBrowser() {
-  const byName = new Intl.Collator('ja');
-  for (const park of parks) {
-    const regions = new Map(park.locations.map(location => [location.prefCode, location.prefecture]));
-    for (const [code, prefecture] of regions) {
-      if (!parksByPrefecture.has(code)) parksByPrefecture.set(code, { prefecture, facilities: [] });
-      parksByPrefecture.get(code).facilities.push(park);
+function prepareFacilityBrowser() {
+  for (const facility of facilities) {
+    for (const { prefCode, prefecture, municipality } of facility.locations) {
+      if (!prefRegions.has(prefCode)) prefRegions.set(prefCode, { prefecture, municipalities: new Set() });
+      prefRegions.get(prefCode).municipalities.add(municipality);
     }
   }
-  for (const [code, { prefecture, facilities }] of [...parksByPrefecture].sort(([a], [b]) => a.localeCompare(b))) {
-    facilities.sort((a, b) => byName.compare(a.name, b.name));
-    parkPrefecture.add(new Option(`${prefecture}（${facilities.length}件）`, code));
+  for (const [code, region] of [...prefRegions].sort(([a], [b]) => a.localeCompare(b))) {
+    prefectureFilter.add(new Option(region.prefecture, code));
   }
-  parkBrowser.hidden = !parksByPrefecture.size;
+  for (const [key, label] of facilityCategories) categoryFilter.add(new Option(label, key));
+  facilityBrowser.hidden = !facilities.length;
 }
 
-parkPrefecture.addEventListener('change', () => {
-  const group = parksByPrefecture.get(parkPrefecture.value);
-  get('park-browse-count').textContent = group ? `${group.facilities.length}件の施設` : '';
-  parkList.replaceChildren(...(group?.facilities ?? []).map(park => {
+function resetMunicipalityFilter() {
+  const region = prefRegions.get(prefectureFilter.value);
+  municipalityFilter.replaceChildren(new Option(region ? 'すべての市区町村' : '先に都道府県を選択', ''));
+  municipalityFilter.disabled = !region;
+  if (region) {
+    for (const name of [...region.municipalities].sort(byName.compare)) municipalityFilter.add(new Option(name, name));
+  }
+}
+
+function filterPlaces(items) {
+  const pref = prefectureFilter.value;
+  const municipality = municipalityFilter.value;
+  const category = categoryFilter.value;
+  return items.filter(item => {
+    if (category && item.category !== category && !(category === 'theme-park' && item.alsoThemePark)) return false;
+    if (!pref && !municipality) return true;
+    if (!isFacility(item)) return item.prefCode === pref && (!municipality || item.name === municipality);
+    return item.locations.some(location => location.prefCode === pref && (!municipality || location.municipality === municipality));
+  });
+}
+
+function nameRank(item, term) {
+  let rank = Infinity;
+  for (const key of item.searchKeys) {
+    const index = key.indexOf(term);
+    if (key === term) return 0;
+    if (index >= 0) rank = Math.min(rank, index === 0 ? 1 : 2);
+  }
+  return rank;
+}
+
+function renderFacilityList() {
+  const narrowed = filterPlaces(facilities);
+  const found = browseTerm ? narrowed.filter(item => nameRank(item, browseTerm) < Infinity) : narrowed;
+  const start = browsePage * PAGE_SIZE;
+  const end = Math.min(start + PAGE_SIZE, found.length);
+  get('facility-browse-count').textContent = found.length
+    ? `${formatCount.format(found.length)}件の施設 · ${start + 1}〜${end}件`
+    : '条件に合う施設が見つかりません。';
+  get('facility-pages').hidden = found.length <= PAGE_SIZE;
+  get('facility-prev').disabled = start === 0;
+  get('facility-next').disabled = end === found.length;
+  facilityList.replaceChildren(...found.slice(start, end).map(item => {
     const row = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
-    const location = document.createElement('small');
-    location.textContent = placeContext(park);
-    button.append(park.name, location);
+    const context = document.createElement('small');
+    context.textContent = description(item);
+    button.append(item.name, context);
     button.addEventListener('click', () => {
-      selectPlace(park);
-      parkBrowser.querySelector('summary').focus({ preventScroll: true });
+      selectPlace(item);
+      facilityBrowser.querySelector('summary').focus({ preventScroll: true });
     });
     row.append(button);
     return row;
   }));
+  facilityList.scrollTop = 0;
+}
+
+function filtersChanged() {
+  browsePage = 0;
+  const active = Boolean(prefectureFilter.value || municipalityFilter.value || categoryFilter.value || browseTerm);
+  get('clear-filters').hidden = !active;
+  get('filter-mark').hidden = !active;
+  if (facilityBrowser.open) renderFacilityList();
+  if (document.activeElement === query && !composing) findMatches();
+  else {
+    get('search-message').textContent = '';
+    searchMore.hidden = true;
+  }
+}
+
+prefectureFilter.addEventListener('change', () => { resetMunicipalityFilter(); filtersChanged(); });
+municipalityFilter.addEventListener('change', filtersChanged);
+categoryFilter.addEventListener('change', filtersChanged);
+facilityBrowser.addEventListener('toggle', () => { if (facilityBrowser.open) renderFacilityList(); });
+get('clear-filters').addEventListener('click', () => {
+  prefectureFilter.value = '';
+  categoryFilter.value = '';
+  browseTerm = '';
+  resetMunicipalityFilter();
+  filtersChanged();
+  prefectureFilter.focus();
+});
+get('facility-prev').addEventListener('click', () => { browsePage--; renderFacilityList(); });
+get('facility-next').addEventListener('click', () => { browsePage++; renderFacilityList(); });
+searchMore.addEventListener('click', () => {
+  browseTerm = normalize(query.value);
+  facilityBrowser.open = true;
+  filtersChanged();
+  prefectureFilter.focus();
 });
 
 function findMatches() {
   const term = normalize(query.value);
   closeSuggestions();
   get('search-message').textContent = '';
+  searchMore.hidden = true;
   if (!term) return;
-  matches = [...municipalities, ...parks]
-    .map(item => ({ item, rank: item.searchKeys.reduce((rank, key) => {
-      const index = key.indexOf(term);
-      return index < 0 ? rank : Math.min(rank, key === term ? 0 : index === 0 ? 1 : 2);
-    }, Infinity) }))
-    .filter(match => Number.isFinite(match.rank))
-    .sort((a, b) => a.rank - b.rank)
-    .slice(0, 8)
-    .map(match => match.item);
+  const found = filterPlaces([...municipalities, ...facilities])
+    .map(item => ({ item, rank: nameRank(item, term) }))
+    .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank);
+  matches = found.slice(0, 8).map(match => match.item);
+  const facilityCount = found.filter(match => isFacility(match.item)).length;
+  if (found.length > matches.length && facilityCount) {
+    searchMore.hidden = false;
+    searchMore.textContent = `一致する施設を一覧で見る（${formatCount.format(facilityCount)}件）`;
+  }
   if (!matches.length) {
     get('search-message').textContent = '一致する自治体・施設が見つかりません。';
     return;
@@ -111,20 +196,32 @@ function findMatches() {
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
     const context = document.createElement('small');
-    context.textContent = placeContext(item);
+    context.textContent = description(item);
     option.append(item.name, context);
     option.addEventListener('pointerdown', event => event.preventDefault());
     option.addEventListener('click', () => selectPlace(item));
     return option;
   }));
-  suggestions.hidden = false;
+  suggestionPanel.hidden = false;
+  suggestions.scrollTop = 0;
   query.setAttribute('aria-expanded', 'true');
 }
 
 query.addEventListener('compositionstart', () => { composing = true; });
-query.addEventListener('compositionend', () => { composing = false; findMatches(); });
-query.addEventListener('input', () => { if (!composing) findMatches(); });
-query.addEventListener('blur', closeSuggestions);
+function onQueryInput() {
+  if (browseTerm) {
+    browseTerm = '';
+    filtersChanged();
+  } else findMatches();
+}
+query.addEventListener('compositionend', () => { composing = false; onQueryInput(); });
+query.addEventListener('input', () => { if (!composing) onQueryInput(); });
+query.addEventListener('blur', event => {
+  if (event.relatedTarget !== searchMore) closeSuggestions();
+});
+searchMore.addEventListener('blur', event => {
+  if (event.relatedTarget !== query) closeSuggestions();
+});
 query.addEventListener('keydown', event => {
   if (event.isComposing || composing) return;
   if (event.key === 'Escape') {
@@ -138,7 +235,9 @@ query.addEventListener('keydown', event => {
     Array.from(suggestions.children, (option, index) => {
       option.setAttribute('aria-selected', String(index === activeSuggestion));
     });
-    query.setAttribute('aria-activedescendant', suggestions.children[activeSuggestion].id);
+    const option = suggestions.children[activeSuggestion];
+    query.setAttribute('aria-activedescendant', option.id);
+    option.scrollIntoView({ block: 'nearest' });
   } else if (event.key === 'Enter' && matches.length) {
     event.preventDefault();
     selectPlace(matches[Math.max(0, activeSuggestion)]);
@@ -183,7 +282,7 @@ function setMapStatus(message) {
 
 const L = window.L;
 const municipalityAttribution = '<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土交通省・国土数値情報（行政区域）</a>';
-const parkAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+const facilityAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const map = L && L.map('map', { zoomControl: false, zoomAnimation: false, minZoom: 5, maxZoom: 19, zoomSnap: 0.25 });
 if (map) {
   map.setView([36.6, 138], 5);
@@ -250,8 +349,17 @@ function paintDomes() {
 }
 
 const boundaryCollections = new Map();
-function getBoundaries(item) {
-  const url = isPark(item) ? './data/osm-theme-parks/boundaries.geojson' : `./data/${item.prefCode}.geojson`;
+async function getBoundary(item) {
+  if (isFacility(item)) {
+    const id = /^(way|relation)\/([1-9]\d*)$/.exec(item.id);
+    if (!id) throw new Error(`Invalid OSM ID: ${item.id}`);
+    const [, type, number] = id;
+    const folder = item.kind === 'theme-park' ? 'theme-parks' : 'facilities';
+    const feature = await json(`./data/osm-facilities/geometry/${folder}/${type}/${number.slice(-2)}/${number}.geojson`);
+    if (feature.properties?.id !== item.id) throw new Error(`Unexpected facility boundary: ${item.id}`);
+    return feature;
+  }
+  const url = `./data/${item.prefCode}.geojson`;
   if (!boundaryCollections.has(url)) {
     const loaded = json(url).catch(error => {
       boundaryCollections.delete(url);
@@ -259,7 +367,8 @@ function getBoundaries(item) {
     });
     boundaryCollections.set(url, loaded);
   }
-  return boundaryCollections.get(url);
+  const collection = await boundaryCollections.get(url);
+  return collection.features.find(row => row.properties.code === item.code);
 }
 
 let currentOutline;
@@ -310,14 +419,12 @@ async function updateMap(item, area) {
   schedulePaint();
   setMapStatus('輪郭を読み込んでいます…');
   try {
-    const boundaries = await getBoundaries(item);
+    const feature = await getBoundary(item);
     if (ticket !== requestId) return;
-    const park = isPark(item);
-    const feature = boundaries.features.find(row => park ? row.properties.id === item.id : row.properties.code === item.code);
     if (!feature) throw new Error(`Boundary unavailable: ${item.id ?? item.code}`);
     currentOutline = L.geoJSON(feature, {
       pane: 'boundary', interactive: false,
-      attribution: park ? parkAttribution : municipalityAttribution,
+      attribution: isFacility(item) ? facilityAttribution : municipalityAttribution,
       style: { color: '#194fd2', weight: 2.6, opacity: 0.88, fillColor: '#81aff8', fillOpacity: 0.15 },
     }).addTo(map);
     currentGeometry = { feature, boundaryArea: item.area };
@@ -355,11 +462,13 @@ function showResult() {
   get('result-context').textContent = placeContext(item);
   const name = get('name');
   name.textContent = item.name;
-  name.classList.toggle('park-name', isPark(item));
+  name.classList.toggle('facility-name', isFacility(item));
+  get('result-category').textContent = item.categoryLabel ?? '';
+  get('boundary-review').hidden = !item.review;
   get('place-area').textContent = areaText(item.area);
   get('difference').textContent = byArea ? `差 ${areaText(comparison.nearest[0].difference)}` : '';
-  get('park-source').hidden = !isPark(item);
-  if (isPark(item)) get('park-source-link').href = `https://www.openstreetmap.org/${item.id}`;
+  get('park-source').hidden = !isFacility(item);
+  if (isFacility(item)) get('park-source-link').href = `https://www.openstreetmap.org/${item.id}`;
   get('conversion-label').textContent = byArea ? '入力した面積の東京ドーム換算' : '東京ドーム';
   const useFraction = byArea || equivalents < 1;
   get('dome-prefix').textContent = equivalents < 0.005 ? '' : '約';
@@ -379,12 +488,42 @@ function showResult() {
   updateMap(item, area);
 }
 
-void json('./data/osm-theme-parks/index.json').then(items => {
-  parks = items.map(item => ({ ...item, kind: 'park', searchKeys: [item.name, ...item.aliases].map(normalize) }));
-  prepareParkBrowser();
+void Promise.allSettled([
+  json('./data/osm-theme-parks/index.json'),
+  json('./data/osm-facilities/index.json'),
+]).then(([themeParks, expanded]) => {
+  const catalog = new Map();
+  if (themeParks.status === 'fulfilled') {
+    const category = 'theme-park';
+    facilityCategories.set(category, '遊園地・テーマパーク');
+    for (const item of themeParks.value) catalog.set(item.id, {
+      ...item, kind: category, category, categoryLabel: facilityCategories.get(category),
+    });
+  }
+  if (expanded.status === 'fulfilled') {
+    const { categories, locations, facilities: additional } = expanded.value;
+    for (const [key, label] of categories) facilityCategories.set(key, label);
+    for (const item of additional) {
+      const theme = catalog.get(item.id);
+      catalog.set(item.id, {
+        ...item, kind: 'facility', alsoThemePark: Boolean(theme),
+        categoryLabel: [facilityCategories.get(item.category), theme?.categoryLabel].filter(Boolean).join('／'),
+        locations: item.locationIds.map(id => locations[id]),
+        aliases: [...(item.aliases ?? []), ...(theme ? [theme.name, ...theme.aliases] : [])],
+      });
+    }
+  }
+  facilities = [...catalog.values()].map(item => ({ ...item, searchKeys: [...new Set([item.name, ...(item.aliases ?? [])].map(normalize))] }))
+    .sort((a, b) => byName.compare(a.name, b.name));
+  prepareFacilityBrowser();
+  if (themeParks.status === 'rejected' || expanded.status === 'rejected') {
+    const status = get('facility-search-status');
+    status.textContent = '一部の施設データを読み込めませんでした。ページを再読み込みしてください。';
+    status.hidden = false;
+  }
   if (document.activeElement === query && !composing && query.value !== appState.selected?.name) findMatches();
 }).catch(error => {
-  const status = get('park-search-status');
+  const status = get('facility-search-status');
   status.textContent = '施設データを読み込めませんでした。自治体は検索できます。';
   status.hidden = false;
   console.error(error);
