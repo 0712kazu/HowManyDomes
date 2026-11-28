@@ -2,6 +2,7 @@ import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, placeDomes, spriteS
 
 const get = id => document.getElementById(id);
 const query = get('query');
+const searchBox = query.closest('.search-box');
 const suggestions = get('suggestions');
 const suggestionPanel = get('suggestion-panel');
 const facilityBrowser = get('facility-browser');
@@ -43,6 +44,7 @@ let facilities = [];
 let matches = [];
 let activeSuggestion = -1;
 let composing = false;
+let facilityCatalogPending = true;
 let browseTerm = '';
 let browsePage = 0;
 
@@ -62,6 +64,11 @@ function selectPlace(item) {
   searchMore.hidden = true;
   get('search-message').textContent = '';
   showResult();
+  if (window.matchMedia('(max-width: 700px)').matches) {
+    if (document.activeElement === query) query.blur();
+    get('name').focus({ preventScroll: true });
+    requestAnimationFrame(() => get('result').scrollIntoView({ block: 'start' }));
+  }
 }
 
 function prepareFacilityBrowser() {
@@ -129,7 +136,9 @@ function renderFacilityList() {
     button.append(item.name, context);
     button.addEventListener('click', () => {
       selectPlace(item);
-      facilityBrowser.querySelector('summary').focus({ preventScroll: true });
+      if (!window.matchMedia('(max-width: 700px)').matches) {
+        facilityBrowser.querySelector('summary').focus({ preventScroll: true });
+      }
     });
     row.append(button);
     return row;
@@ -187,7 +196,9 @@ function findMatches() {
     searchMore.textContent = `一致する施設を一覧で見る（${formatCount.format(facilityCount)}件）`;
   }
   if (!matches.length) {
-    get('search-message').textContent = '一致する自治体・施設が見つかりません。';
+    get('search-message').textContent = facilityCatalogPending
+      ? '施設データを読み込んでいます…'
+      : '一致する自治体・施設が見つかりません。';
     return;
   }
   suggestions.replaceChildren(...matches.map((item, index) => {
@@ -195,11 +206,18 @@ function findMatches() {
     option.id = `place-suggestion-${index}`;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.tabIndex = -1;
     const context = document.createElement('small');
     context.textContent = description(item);
-    option.append(item.name, context);
-    option.addEventListener('pointerdown', event => event.preventDefault());
-    option.addEventListener('click', () => selectPlace(item));
+    button.append(item.name, context);
+    // WebKit can suppress the compatibility click when touch pointerdown is canceled.
+    button.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'mouse') event.preventDefault();
+    });
+    button.addEventListener('click', () => selectPlace(item));
+    option.append(button);
     return option;
   }));
   suggestionPanel.hidden = false;
@@ -216,15 +234,16 @@ function onQueryInput() {
 }
 query.addEventListener('compositionend', () => { composing = false; onQueryInput(); });
 query.addEventListener('input', () => { if (!composing) onQueryInput(); });
-query.addEventListener('blur', event => {
-  if (event.relatedTarget !== searchMore) closeSuggestions();
+document.addEventListener('pointerdown', event => {
+  if (!searchBox.contains(event.target)) closeSuggestions();
 });
-searchMore.addEventListener('blur', event => {
-  if (event.relatedTarget !== query) closeSuggestions();
+document.addEventListener('focusin', event => {
+  if (event.target !== document.body && !searchBox.contains(event.target)) closeSuggestions();
 });
 query.addEventListener('keydown', event => {
   if (event.isComposing || composing) return;
   if (event.key === 'Escape') {
+    if (!suggestionPanel.hidden) event.preventDefault();
     closeSuggestions();
   } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
     if (!matches.length) findMatches();
@@ -284,6 +303,9 @@ const L = window.L;
 const municipalityAttribution = '<a href="https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html">国土交通省・国土数値情報（行政区域）</a>';
 const facilityAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
 const map = L && L.map('map', { zoomControl: false, zoomAnimation: false, minZoom: 5, maxZoom: 19, zoomSnap: 0.25 });
+let fitBounds;
+let keepFit = true;
+let fitting = false;
 if (map) {
   map.setView([36.6, 138], 5);
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
@@ -294,7 +316,13 @@ if (map) {
   L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
   map.createPane('boundary');
   map.getPane('boundary').style.zIndex = '460';
-  new ResizeObserver(() => map.invalidateSize({ pan: false })).observe(get('map'));
+  map.on('movestart zoomstart', () => {
+    if (!fitting) keepFit = false;
+  });
+  new ResizeObserver(() => {
+    if (keepFit && fitBounds) fitSelection();
+    else map.invalidateSize({ animate: false });
+  }).observe(get('map'));
 } else {
   setMapStatus('地図を読み込めませんでした。面積と換算結果は表示できます。');
 }
@@ -305,8 +333,8 @@ canvas.setAttribute('aria-hidden', 'true');
 const ctx = canvas.getContext('2d');
 if (map) map.getContainer().append(canvas);
 const sprite = new Image();
-sprite.src = './assets/tokyo-dome.png';
 sprite.addEventListener('load', schedulePaint);
+sprite.src = './assets/tokyo-dome.png';
 let positions = [];
 let paintQueued = false;
 
@@ -408,12 +436,41 @@ function overlayNote(count) {
   return '';
 }
 
+function updateFitBounds() {
+  if (!currentOutline) return;
+  fitBounds = currentOutline.getBounds();
+  if (!toggle.checked || !positions.length) return;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const { x, y, width, height } of positions) {
+    minX = Math.min(minX, x - width / 2);
+    minY = Math.min(minY, y - height / 2);
+    maxX = Math.max(maxX, x + width / 2);
+    maxY = Math.max(maxY, y + height / 2);
+  }
+  fitBounds.extend(map.unproject([minX, minY], REFERENCE_ZOOM));
+  fitBounds.extend(map.unproject([maxX, maxY], REFERENCE_ZOOM));
+}
+
+function fitSelection() {
+  if (!fitBounds) return;
+  fitting = true;
+  try {
+    // Sidebar disclosure and focus changes can resize the map before the
+    // ResizeObserver callback; measure the live container before choosing zoom.
+    map.invalidateSize({ animate: false });
+    map.fitBounds(fitBounds, { padding: [24, 26], maxZoom: 16, animate: false });
+  } finally {
+    fitting = false;
+  }
+}
+
 async function updateMap(item, area) {
   if (!map) return;
   const ticket = ++requestId;
   if (currentOutline) map.removeLayer(currentOutline);
   currentOutline = null;
   currentGeometry = null;
+  fitBounds = null;
   positions = [];
   renderedArea = area;
   schedulePaint();
@@ -429,11 +486,9 @@ async function updateMap(item, area) {
     }).addTo(map);
     currentGeometry = { feature, boundaryArea: item.area };
     updateDomes();
-    const fit = currentOutline.getBounds();
-    if (toggle.checked && area > item.area * 1.16) {
-      for (const { x, y } of positions) fit.extend(map.unproject([x, y], REFERENCE_ZOOM));
-    }
-    map.fitBounds(fit, { padding: [24, 26], maxZoom: 16, animate: false });
+    updateFitBounds();
+    keepFit = true;
+    fitSelection();
     setMapStatus('');
   } catch (error) {
     if (ticket !== requestId) return;
@@ -445,6 +500,8 @@ async function updateMap(item, area) {
 toggle.addEventListener('change', () => {
   appState.overlay[appState.mode] = toggle.checked;
   updateDomes();
+  updateFitBounds();
+  if (keepFit) fitSelection();
 });
 
 function showResult() {
@@ -492,6 +549,7 @@ void Promise.allSettled([
   json('./data/osm-theme-parks/index.json'),
   json('./data/osm-facilities/index.json'),
 ]).then(([themeParks, expanded]) => {
+  facilityCatalogPending = false;
   const catalog = new Map();
   if (themeParks.status === 'fulfilled') {
     const category = 'theme-park';
@@ -523,6 +581,7 @@ void Promise.allSettled([
   }
   if (document.activeElement === query && !composing && query.value !== appState.selected?.name) findMatches();
 }).catch(error => {
+  facilityCatalogPending = false;
   const status = get('facility-search-status');
   status.textContent = '施設データを読み込めませんでした。自治体は検索できます。';
   status.hidden = false;
