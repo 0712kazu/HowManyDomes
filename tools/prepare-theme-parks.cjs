@@ -2,8 +2,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { inspectThemeParks, ogr } = require('./theme-park-spatial.cjs');
+const { exportBoundary } = require('./facility-boundaries.cjs');
 
-const [source, dataDirectory, output] = process.argv.slice(2);
+const [source, dataDirectory, output, boundaryOutput = path.join(dataDirectory, 'osm-facilities')] = process.argv.slice(2);
 const snapshot = JSON.parse(ogr('ogrinfo', ['-ro', '-json', '-so', source])).metadata[''].OSM_SNAPSHOT_UTC;
 assert(snapshot, 'The GeoPackage must identify its OSM snapshot.');
 const boundaries = JSON.parse(ogr('ogr2ogr', [
@@ -69,6 +70,7 @@ const places = [...catalog.values()].map(({ place }) => ({
   ...place, aliases: [...new Set(place.aliases)].filter(name => name !== place.name),
 }));
 const features = [...catalog.values()].map(({ feature }) => feature);
+for (const { properties: { id }, geometry } of features) exportBoundary(boundaryOutput, 'theme-parks', id, geometry);
 fs.mkdirSync(output, { recursive: true });
 fs.writeFileSync(path.join(output, 'index.json'), JSON.stringify(places) + '\n');
 fs.writeFileSync(path.join(output, 'boundaries.geojson'), JSON.stringify({
@@ -78,4 +80,4 @@ fs.writeFileSync(path.join(output, 'boundaries.geojson'), JSON.stringify({
   osmSnapshot: snapshot,
   features,
 }) + '\n');
-console.log(`Prepared ${places.length} named park boundaries from OSM ${snapshot}.`);
+console.log(`Prepared ${places.length} named park boundaries from OSM ${snapshot}, including separate geometry files for the map.`);

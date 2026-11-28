@@ -1,4 +1,4 @@
-import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, domeHundredths, placeDomes, spriteFractionWidths, spriteSize } from './placement.mjs';
+import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, domeHundredths, placeDomes, spriteFractions, spriteSize } from './placement.mjs';
 
 const get = id => document.getElementById(id);
 const query = get('query');
@@ -228,6 +228,11 @@ function appendSuggestions(limit) {
 query.addEventListener('compositionstart', () => { composing = true; });
 query.addEventListener('compositionend', () => { composing = false; findMatches(); });
 query.addEventListener('input', () => { if (!composing) findMatches(); });
+function reopenSuggestions() {
+  if (suggestionPanel.hidden && !composing) findMatches();
+}
+query.addEventListener('focus', reopenSuggestions);
+query.addEventListener('click', reopenSuggestions);
 document.addEventListener('pointerdown', event => {
   if (!searchBox.contains(event.target)) closeSuggestions();
 });
@@ -272,16 +277,19 @@ nameMode.addEventListener('click', () => setMode('name'));
 areaMode.addEventListener('click', () => setMode('area'));
 
 function compareArea() {
-  const input = get('area').value.normalize('NFKC').trim().replaceAll(',', '');
-  const area = Number(input) * Number(get('unit').value);
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) || !Number.isFinite(area) || area <= 0 || area > Number.MAX_SAFE_INTEGER) {
-    get('area-error').textContent = '有効な正の面積を入力してください。';
+  const input = get('area').value.normalize('NFKC').trim();
+  const value = Number(input.replaceAll(',', ''));
+  const unit = Number(get('unit').value);
+  const area = value * unit;
+  if (!/^(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input)
+    || !Number.isFinite(area) || area <= 0 || area > Number.MAX_SAFE_INTEGER) {
+    get('area-error').textContent = '正の面積を入力してください。カンマを使う場合は3桁ずつ区切ってください。';
     return;
   }
   if (!municipalities.length) return;
   const nearest = municipalities.map(item => ({ item, difference: Math.abs(item.area - area) }))
     .sort((a, b) => a.difference - b.difference).slice(0, 5);
-  appState.areaResult = { area, nearest };
+  appState.areaResult = { hundredths: domeHundredths(value, unit), nearest };
   get('area-error').textContent = '';
   showResult();
 }
@@ -329,7 +337,21 @@ if (map) map.getContainer().append(canvas);
 const sprite = new Image();
 let positions = [];
 let paintQueued = false;
-let fractionWidths;
+let fractions;
+let spriteFailed = false;
+const fullArtwork = { width: SPRITE.width, centerX: SPRITE.width / 2, centerY: SPRITE.height / 2 };
+
+function artworkFor(part) {
+  if (part === 100) return fullArtwork;
+  if (fractions?.[part]) return fractions[part];
+  const width = SPRITE.width * part / 100;
+  return { width, centerX: width / 2, centerY: fullArtwork.centerY };
+}
+
+function updateSpriteError() {
+  get('sprite-error').hidden = !spriteFailed || !toggle.checked;
+}
+
 sprite.addEventListener('load', () => {
   const sample = document.createElement('canvas');
   const { x, y, width, height } = SPRITE;
@@ -338,9 +360,17 @@ sprite.addEventListener('load', () => {
   const sampleCtx = sample.getContext('2d');
   if (sampleCtx) {
     sampleCtx.drawImage(sprite, x, y, width, height, 0, 0, width, height);
-    fractionWidths = spriteFractionWidths(sampleCtx.getImageData(0, 0, width, height).data, width, height);
+    fractions = spriteFractions(sampleCtx.getImageData(0, 0, width, height).data, width, height);
+  }
+  if (currentOutline) {
+    updateFitBounds();
+    if (keepFit) fitSelection();
   }
   schedulePaint();
+});
+sprite.addEventListener('error', () => {
+  spriteFailed = true;
+  updateSpriteError();
 });
 sprite.src = './assets/tokyo-dome.png';
 
@@ -376,12 +406,17 @@ function paintDomes() {
     const y = mark.y * factor - origin.y;
     const w = mark.width * factor;
     const h = mark.height * factor;
-    const sourceWidth = mark.part === 100 ? SPRITE.width : fractionWidths?.[mark.part] ?? SPRITE.width * mark.part / 100;
-    const left = x - w / 2;
-    const visibleWidth = w * sourceWidth / SPRITE.width;
-    if (left + visibleWidth < 0 || left > width || y + h / 2 < 0 || y - h / 2 > height) continue;
-    if (w < 2) ctx.fillRect(left, y - h / 2, w * mark.part / 100, h);
-    else ctx.drawImage(sprite, SPRITE.x, SPRITE.y, sourceWidth, SPRITE.height, left, y - h / 2, visibleWidth, h);
+    const artwork = artworkFor(mark.part);
+    const left = x - w * artwork.centerX / SPRITE.width;
+    const top = y - h * artwork.centerY / SPRITE.height;
+    const visibleWidth = w * artwork.width / SPRITE.width;
+    if (left + visibleWidth < 0 || left > width || top + h < 0 || top > height) continue;
+    if (w < 2) {
+      const dotWidth = w * mark.part / 100;
+      ctx.fillRect(x - dotWidth / 2, y - h / 2, dotWidth, h);
+    } else {
+      ctx.drawImage(sprite, SPRITE.x, SPRITE.y, artwork.width, SPRITE.height, left, top, visibleWidth, h);
+    }
   }
 }
 
@@ -411,7 +446,7 @@ async function getBoundary(item) {
 let currentOutline;
 let currentGeometry;
 let requestId = 0;
-let renderedArea = 0;
+let renderedHundredths = 0;
 
 function projectedCoordinates(feature) {
   const { type, coordinates } = feature.geometry;
@@ -425,19 +460,19 @@ function projectedCoordinates(feature) {
 function updateDomes() {
   if (!map) return;
   if (!toggle.checked || !currentGeometry) { schedulePaint(); return; }
-  if (currentGeometry.area === renderedArea && currentGeometry.positionsReady) {
+  if (currentGeometry.hundredths === renderedHundredths) {
     schedulePaint();
     return;
   }
-  const shown = Math.min(MAX_DRAWN_DOMES * 100, domeHundredths(renderedArea));
+  const shown = Math.min(MAX_DRAWN_DOMES * 100, renderedHundredths);
   const lastPart = shown % 100;
   const count = Math.ceil(shown / 100);
   const bounds = currentOutline.getBounds();
   const center = map.project(bounds.getCenter(), REFERENCE_ZOOM);
-  positions = placeDomes(projectedCoordinates(currentGeometry.feature), [center.x, center.y], count, currentGeometry.boundaryArea)
+  positions = placeDomes(projectedCoordinates(currentGeometry.feature), [center.x, center.y],
+    count, currentGeometry.boundaryArea, shown * DOME_AREA / 100)
     .map(([x, y], index) => ({ x, y, ...spriteSize(y), part: index === count - 1 && lastPart ? lastPart : 100 }));
-  currentGeometry.area = renderedArea;
-  currentGeometry.positionsReady = true;
+  currentGeometry.hundredths = renderedHundredths;
   schedulePaint();
 }
 
@@ -452,11 +487,14 @@ function updateFitBounds() {
   fitBounds = currentOutline.getBounds();
   if (!toggle.checked || !positions.length) return;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const { x, y, width, height } of positions) {
-    minX = Math.min(minX, x - width / 2);
-    minY = Math.min(minY, y - height / 2);
-    maxX = Math.max(maxX, x + width / 2);
-    maxY = Math.max(maxY, y + height / 2);
+  for (const { x, y, width, height, part } of positions) {
+    const artwork = artworkFor(part);
+    const left = x - width * artwork.centerX / SPRITE.width;
+    const top = y - height * artwork.centerY / SPRITE.height;
+    minX = Math.min(minX, left);
+    minY = Math.min(minY, top);
+    maxX = Math.max(maxX, left + width * artwork.width / SPRITE.width);
+    maxY = Math.max(maxY, top + height);
   }
   fitBounds.extend(map.unproject([minX, minY], REFERENCE_ZOOM));
   fitBounds.extend(map.unproject([maxX, maxY], REFERENCE_ZOOM));
@@ -475,7 +513,7 @@ function fitSelection() {
   }
 }
 
-async function updateMap(item, area) {
+async function updateMap(item, hundredths) {
   if (!map) return;
   const ticket = ++requestId;
   if (currentOutline) map.removeLayer(currentOutline);
@@ -483,7 +521,7 @@ async function updateMap(item, area) {
   currentGeometry = null;
   fitBounds = null;
   positions = [];
-  renderedArea = area;
+  renderedHundredths = hundredths;
   schedulePaint();
   setMapStatus('輪郭を読み込んでいます…');
   try {
@@ -510,6 +548,7 @@ async function updateMap(item, area) {
 
 toggle.addEventListener('change', () => {
   appState.overlay[appState.mode] = toggle.checked;
+  updateSpriteError();
   updateDomes();
   updateFitBounds();
   if (keepFit) fitSelection();
@@ -523,8 +562,7 @@ function showResult() {
   get('overlay-panel').hidden = !item || !map;
   get('nearby').hidden = !item || !byArea;
   if (!item) return;
-  const area = byArea ? comparison.area : item.area;
-  const hundredths = domeHundredths(area);
+  const hundredths = byArea ? comparison.hundredths : domeHundredths(item.area);
   get('result-kicker').hidden = !byArea;
   get('result-context').textContent = placeContext(item);
   const name = get('name');
@@ -541,6 +579,7 @@ function showResult() {
   count.textContent = formatDomes.format(hundredths / 100);
   count.classList.toggle('compact', count.textContent.length > 6);
   toggle.checked = appState.overlay[appState.mode];
+  updateSpriteError();
   get('overlay-note').textContent = overlayNote(hundredths);
   if (byArea) {
     get('nearby-list').replaceChildren(...comparison.nearest.map(({ item: row }) => {
@@ -549,7 +588,7 @@ function showResult() {
       return li;
     }));
   }
-  updateMap(item, area);
+  updateMap(item, hundredths);
 }
 
 void Promise.allSettled([

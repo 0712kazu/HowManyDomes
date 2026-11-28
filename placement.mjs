@@ -7,24 +7,44 @@ export const SPRITE = { x: 43, y: 57, width: 235, height: 125, alphaArea: 22_338
 const circumference = 2 * Math.PI * 6_378_137;
 const metersPerSpritePixel = Math.sqrt(DOME_AREA / SPRITE.alphaArea);
 
-export const domeHundredths = area => Math.round(area * 100 / DOME_AREA);
+export function domeHundredths(area, unit = 1) {
+  const lower = Math.floor(area * unit * 100 / DOME_AREA);
+  // Compare against the halfway area in the original unit so rounding the
+  // quotient or converting the input to square metres cannot move the tie.
+  const midpoint = (2 * lower + 1) * DOME_AREA / (200 * unit);
+  return lower + Number(area >= midpoint);
+}
 
 // Cutting 25% of the image width would not show 25% of its oval silhouette.
 // Integrate alpha along columns and interpolate the last column of each cut.
-export function spriteFractionWidths(pixels, width, height) {
+export function spriteFractions(pixels, width, height) {
   const sums = new Float64Array(width + 1);
+  const momentsY = new Float64Array(width + 1);
+  const momentsX = new Float64Array(width + 1);
   for (let x = 0; x < width; x++) {
     let alpha = 0;
-    for (let y = 0; y < height; y++) alpha += pixels[(y * width + x) * 4 + 3];
+    let momentY = 0;
+    for (let y = 0; y < height; y++) {
+      const opacity = pixels[(y * width + x) * 4 + 3];
+      alpha += opacity;
+      momentY += opacity * (y + 0.5);
+    }
     sums[x + 1] = sums[x] + alpha;
+    momentsX[x + 1] = momentsX[x] + alpha * (x + 0.5);
+    momentsY[x + 1] = momentsY[x] + momentY;
   }
   let column = 0;
   return Array.from({ length: 101 }, (_, part) => {
-    if (part === 0) return 0;
-    if (part === 100 || !sums[width]) return width * part / 100;
+    if (part === 0 || part === 100 || !sums[width]) return null;
     const target = sums[width] * part / 100;
     while (sums[column + 1] < target) column++;
-    return column + (target - sums[column]) / (sums[column + 1] - sums[column]);
+    const partial = target - sums[column];
+    const fill = partial / (sums[column + 1] - sums[column]);
+    return {
+      width: column + fill,
+      centerX: (momentsX[column] + partial * (column + fill / 2)) / target,
+      centerY: (momentsY[column] + fill * (momentsY[column + 1] - momentsY[column])) / target,
+    };
   });
 }
 
@@ -104,11 +124,40 @@ function openGrid(count, [cx, cy]) {
   });
 }
 
+function interiorPoint(polygons, center) {
+  const largest = polygons.reduce((best, rings) => {
+    const area = signedArea(rings[0]);
+    return area > best.area ? { rings, area } : best;
+  }, { area: 0 });
+  if (!largest.rings) return center;
+  const { rings } = largest;
+  const [, minY, , maxY] = ringBounds(rings[0]);
+  let nextY = maxY;
+  for (const [, y] of rings[0]) {
+    if (y > minY && y < nextY) nextY = y;
+  }
+  for (const y of [(minY + maxY) / 2, (minY + nextY) / 2]) {
+    const crossings = scanRow(rings, y);
+    let widest = 0;
+    let x;
+    for (let i = 1; i < crossings.length; i += 2) {
+      const span = crossings[i] - crossings[i - 1];
+      if (span > widest) {
+        widest = span;
+        x = crossings[i - 1] + span / 2;
+      }
+    }
+    if (widest > 0) return [x, y];
+  }
+  return center;
+}
+
 // Centers are sampled inside the boundary, with no inset. The artwork is
 // allowed to cross the edge. Count and sprite size are independent of packing.
-export function placeDomes(polygons, center, count, boundaryArea) {
+export function placeDomes(polygons, center, count, boundaryArea, artworkArea = count * DOME_AREA) {
   if (!count) return [];
-  if (!polygons.length || count * DOME_AREA > boundaryArea * 1.16) return openGrid(count, center);
+  if (count === 1) return [interiorPoint(polygons, center)];
+  if (!polygons.length || artworkArea > boundaryArea * 1.16) return openGrid(count, center);
 
   const [cx, cy] = center;
   const angle = 10 * Math.PI / 180;

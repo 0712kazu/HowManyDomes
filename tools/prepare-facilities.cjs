@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { exportBoundary } = require('./facility-boundaries.cjs');
 
 const [source, themeBoundaryFile, output] = process.argv.slice(2);
 const ogr = (tool, args) => execFileSync(tool, args, {
@@ -36,17 +37,6 @@ const flagged = new Set(['near_identical', 'possible_duplicate', 'similar_bounda
 const tagsForAliases = ['name', 'name:ja', 'name:ja-Hira', 'name:ja-Latn', 'name:en', 'alt_name',
   'alt_name:ja', 'alt_name:en', 'short_name', 'official_name', 'loc_name', 'iata', 'icao'];
 
-function exportBoundary(group, id, geometry) {
-  const match = /^(way|relation)\/([1-9]\d*)$/.exec(id);
-  assert(match && ['Polygon', 'MultiPolygon'].includes(geometry.type), id);
-  const [, type, number] = match;
-  const directory = path.join(output, 'geometry', group, type, number.slice(-2));
-  fs.mkdirSync(directory, { recursive: true });
-  fs.writeFileSync(path.join(directory, number + '.geojson'), JSON.stringify({
-    type: 'Feature', properties: { id }, geometry,
-  }) + '\n');
-}
-
 const facilities = extraction.features.map(({ properties: row, geometry }) => {
   const { osm_ref: id, name, category, area_m2: area } = row;
   const locationIds = locationsByFacility.get(id);
@@ -55,12 +45,12 @@ const facilities = extraction.features.map(({ properties: row, geometry }) => {
   const aliases = [...new Set(tagsForAliases.flatMap(key => (tags[key] || '').split(';'))
     .map(text => text.trim()).filter(text => text && text !== name))];
   const review = (row.review_flags ?? '').split(';').some(flag => flagged.has(flag));
-  exportBoundary('facilities', id, geometry);
+  exportBoundary(output, 'facilities', id, geometry);
   return { id, name, category, area, locationIds, ...(aliases.length ? { aliases } : {}), ...(review ? { review } : {}) };
 });
 assert.equal(new Set(facilities.map(item => item.id)).size, facilities.length);
 const themeParks = JSON.parse(fs.readFileSync(themeBoundaryFile, 'utf8')).features;
-for (const { properties: { id }, geometry } of themeParks) exportBoundary('theme-parks', id, geometry);
+for (const { properties: { id }, geometry } of themeParks) exportBoundary(output, 'theme-parks', id, geometry);
 fs.writeFileSync(path.join(output, 'index.json'), JSON.stringify({
   snapshot, attribution: '© OpenStreetMap contributors', license: 'https://www.openstreetmap.org/copyright',
   categories, locations, facilities,
