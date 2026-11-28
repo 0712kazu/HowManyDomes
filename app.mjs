@@ -43,16 +43,18 @@ async function json(url) {
 let municipalities = [];
 let facilities = [];
 let matches = [];
+let remainingMatches = [];
 let activeSuggestion = -1;
 let composing = false;
 let facilityCatalogPending = true;
-let browseTerm = '';
 let browsePage = 0;
 
 function closeSuggestions() {
   matches = [];
+  remainingMatches = [];
   activeSuggestion = -1;
   suggestionPanel.hidden = true;
+  searchMore.hidden = true;
   query.setAttribute('aria-expanded', 'false');
   query.removeAttribute('aria-activedescendant');
 }
@@ -62,7 +64,6 @@ function selectPlace(item) {
   query.value = item.name;
   closeSuggestions();
   facilityBrowser.open = false;
-  searchMore.hidden = true;
   get('search-message').textContent = '';
   showResult();
   if (window.matchMedia('(max-width: 700px)').matches) {
@@ -95,14 +96,13 @@ function resetMunicipalityFilter() {
   }
 }
 
-function filterPlaces(items) {
+function filterFacilities() {
   const pref = prefectureFilter.value;
   const municipality = municipalityFilter.value;
   const category = categoryFilter.value;
-  return items.filter(item => {
+  return facilities.filter(item => {
     if (category && item.category !== category && !(category === 'theme-park' && item.alsoThemePark)) return false;
-    if (!pref && !municipality) return true;
-    if (!isFacility(item)) return item.prefCode === pref && (!municipality || item.name === municipality);
+    if (!pref) return true;
     return item.locations.some(location => location.prefCode === pref && (!municipality || location.municipality === municipality));
   });
 }
@@ -118,8 +118,7 @@ function nameRank(item, term) {
 }
 
 function renderFacilityList() {
-  const narrowed = filterPlaces(facilities);
-  const found = browseTerm ? narrowed.filter(item => nameRank(item, browseTerm) < Infinity) : narrowed;
+  const found = filterFacilities();
   const start = browsePage * PAGE_SIZE;
   const end = Math.min(start + PAGE_SIZE, found.length);
   get('facility-browse-count').textContent = found.length
@@ -149,15 +148,10 @@ function renderFacilityList() {
 
 function filtersChanged() {
   browsePage = 0;
-  const active = Boolean(prefectureFilter.value || municipalityFilter.value || categoryFilter.value || browseTerm);
+  const active = Boolean(prefectureFilter.value || municipalityFilter.value || categoryFilter.value);
   get('clear-filters').hidden = !active;
   get('filter-mark').hidden = !active;
   if (facilityBrowser.open) renderFacilityList();
-  if (document.activeElement === query && !composing) findMatches();
-  else {
-    get('search-message').textContent = '';
-    searchMore.hidden = true;
-  }
 }
 
 prefectureFilter.addEventListener('change', () => { resetMunicipalityFilter(); filtersChanged(); });
@@ -167,7 +161,6 @@ facilityBrowser.addEventListener('toggle', () => { if (facilityBrowser.open) ren
 get('clear-filters').addEventListener('click', () => {
   prefectureFilter.value = '';
   categoryFilter.value = '';
-  browseTerm = '';
   resetMunicipalityFilter();
   filtersChanged();
   prefectureFilter.focus();
@@ -175,36 +168,43 @@ get('clear-filters').addEventListener('click', () => {
 get('facility-prev').addEventListener('click', () => { browsePage--; renderFacilityList(); });
 get('facility-next').addEventListener('click', () => { browsePage++; renderFacilityList(); });
 searchMore.addEventListener('click', () => {
-  browseTerm = normalize(query.value);
-  facilityBrowser.open = true;
-  filtersChanged();
-  prefectureFilter.focus();
+  const firstNewIndex = matches.length;
+  appendSuggestions(PAGE_SIZE);
+  const firstNew = suggestions.children[firstNewIndex];
+  if (!firstNew) return;
+  suggestions.scrollTop = firstNew.offsetTop - suggestions.firstElementChild.offsetTop;
+  if (searchMore.hidden) firstNew.firstElementChild.focus({ preventScroll: true });
 });
 
 function findMatches() {
   const term = normalize(query.value);
   closeSuggestions();
   get('search-message').textContent = '';
-  searchMore.hidden = true;
   if (!term) return;
-  const found = filterPlaces([...municipalities, ...facilities])
+  remainingMatches = [...municipalities, ...facilities]
     .map(item => ({ item, rank: nameRank(item, term) }))
-    .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank);
-  matches = found.slice(0, 8).map(match => match.item);
-  const facilityCount = found.filter(match => isFacility(match.item)).length;
-  if (found.length > matches.length && facilityCount) {
-    searchMore.hidden = false;
-    searchMore.textContent = `一致する施設を一覧で見る（${formatCount.format(facilityCount)}件）`;
-  }
-  if (!matches.length) {
+    .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank)
+    .map(match => match.item);
+  if (!remainingMatches.length) {
     get('search-message').textContent = facilityCatalogPending
       ? '施設データを読み込んでいます…'
       : '一致する自治体・施設が見つかりません。';
     return;
   }
-  suggestions.replaceChildren(...matches.map((item, index) => {
+  suggestions.replaceChildren();
+  appendSuggestions(8);
+  suggestionPanel.hidden = false;
+  suggestions.scrollTop = 0;
+  query.setAttribute('aria-expanded', 'true');
+}
+
+function appendSuggestions(limit) {
+  const start = matches.length;
+  const added = remainingMatches.splice(0, limit);
+  matches.push(...added);
+  suggestions.append(...added.map((item, index) => {
     const option = document.createElement('li');
-    option.id = `place-suggestion-${index}`;
+    option.id = `place-suggestion-${start + index}`;
     option.setAttribute('role', 'option');
     option.setAttribute('aria-selected', 'false');
     const button = document.createElement('button');
@@ -221,20 +221,13 @@ function findMatches() {
     option.append(button);
     return option;
   }));
-  suggestionPanel.hidden = false;
-  suggestions.scrollTop = 0;
-  query.setAttribute('aria-expanded', 'true');
+  searchMore.hidden = !remainingMatches.length;
+  searchMore.textContent = `検索候補をもっと見る（残り${formatCount.format(remainingMatches.length)}件）`;
 }
 
 query.addEventListener('compositionstart', () => { composing = true; });
-function onQueryInput() {
-  if (browseTerm) {
-    browseTerm = '';
-    filtersChanged();
-  } else findMatches();
-}
-query.addEventListener('compositionend', () => { composing = false; onQueryInput(); });
-query.addEventListener('input', () => { if (!composing) onQueryInput(); });
+query.addEventListener('compositionend', () => { composing = false; findMatches(); });
+query.addEventListener('input', () => { if (!composing) findMatches(); });
 document.addEventListener('pointerdown', event => {
   if (!searchBox.contains(event.target)) closeSuggestions();
 });
