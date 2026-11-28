@@ -7,6 +7,27 @@ export const SPRITE = { x: 43, y: 57, width: 235, height: 125, alphaArea: 22_338
 const circumference = 2 * Math.PI * 6_378_137;
 const metersPerSpritePixel = Math.sqrt(DOME_AREA / SPRITE.alphaArea);
 
+export const domeHundredths = area => Math.round(area * 100 / DOME_AREA);
+
+// Cutting 25% of the image width would not show 25% of its oval silhouette.
+// Integrate alpha along columns and interpolate the last column of each cut.
+export function spriteFractionWidths(pixels, width, height) {
+  const sums = new Float64Array(width + 1);
+  for (let x = 0; x < width; x++) {
+    let alpha = 0;
+    for (let y = 0; y < height; y++) alpha += pixels[(y * width + x) * 4 + 3];
+    sums[x + 1] = sums[x] + alpha;
+  }
+  let column = 0;
+  return Array.from({ length: 101 }, (_, part) => {
+    if (part === 0) return 0;
+    if (part === 100 || !sums[width]) return width * part / 100;
+    const target = sums[width] * part / 100;
+    while (sums[column + 1] < target) column++;
+    return column + (target - sums[column]) / (sums[column + 1] - sums[column]);
+  });
+}
+
 export function spriteSize(y) {
   const metersPerMapPixel = circumference / WORLD_SIZE / Math.cosh(Math.PI * (1 - 2 * y / WORLD_SIZE));
   const scale = metersPerSpritePixel / metersPerMapPixel;

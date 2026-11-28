@@ -1,4 +1,4 @@
-import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, placeDomes, spriteSize } from './placement.mjs';
+import { DOME_AREA, MAX_DRAWN_DOMES, REFERENCE_ZOOM, SPRITE, domeHundredths, placeDomes, spriteFractionWidths, spriteSize } from './placement.mjs';
 
 const get = id => document.getElementById(id);
 const query = get('query');
@@ -18,6 +18,7 @@ const areaForm = get('area-panel');
 const appState = { mode: 'name', selected: null, areaResult: null, overlay: { name: true, area: true } };
 const formatArea = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
 const formatCount = new Intl.NumberFormat('ja-JP', { maximumFractionDigits: 2 });
+const formatDomes = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const compactNumber = new Intl.NumberFormat('ja-JP', { maximumSignificantDigits: 8 });
 const areaText = n => n >= 10_000 ? `${formatArea.format(n / 1_000_000)} km²` : `${compactNumber.format(n)} m²`;
 const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s()・.\-]/g, '')
@@ -333,10 +334,22 @@ canvas.setAttribute('aria-hidden', 'true');
 const ctx = canvas.getContext('2d');
 if (map) map.getContainer().append(canvas);
 const sprite = new Image();
-sprite.addEventListener('load', schedulePaint);
-sprite.src = './assets/tokyo-dome.png';
 let positions = [];
 let paintQueued = false;
+let fractionWidths;
+sprite.addEventListener('load', () => {
+  const sample = document.createElement('canvas');
+  const { x, y, width, height } = SPRITE;
+  sample.width = width;
+  sample.height = height;
+  const sampleCtx = sample.getContext('2d');
+  if (sampleCtx) {
+    sampleCtx.drawImage(sprite, x, y, width, height, 0, 0, width, height);
+    fractionWidths = spriteFractionWidths(sampleCtx.getImageData(0, 0, width, height).data, width, height);
+  }
+  schedulePaint();
+});
+sprite.src = './assets/tokyo-dome.png';
 
 function schedulePaint() {
   if (!map || paintQueued) return;
@@ -370,9 +383,12 @@ function paintDomes() {
     const y = mark.y * factor - origin.y;
     const w = mark.width * factor;
     const h = mark.height * factor;
-    if (x + w / 2 < 0 || x - w / 2 > width || y + h / 2 < 0 || y - h / 2 > height) continue;
-    if (w < 2) ctx.fillRect(x - w / 2, y - h / 2, w, h);
-    else ctx.drawImage(sprite, SPRITE.x, SPRITE.y, SPRITE.width, SPRITE.height, x - w / 2, y - h / 2, w, h);
+    const sourceWidth = mark.part === 100 ? SPRITE.width : fractionWidths?.[mark.part] ?? SPRITE.width * mark.part / 100;
+    const left = x - w / 2;
+    const visibleWidth = w * sourceWidth / SPRITE.width;
+    if (left + visibleWidth < 0 || left > width || y + h / 2 < 0 || y - h / 2 > height) continue;
+    if (w < 2) ctx.fillRect(left, y - h / 2, w * mark.part / 100, h);
+    else ctx.drawImage(sprite, SPRITE.x, SPRITE.y, sourceWidth, SPRITE.height, left, y - h / 2, visibleWidth, h);
   }
 }
 
@@ -420,19 +436,21 @@ function updateDomes() {
     schedulePaint();
     return;
   }
-  const count = Math.min(MAX_DRAWN_DOMES, Math.round(renderedArea / DOME_AREA));
+  const shown = Math.min(MAX_DRAWN_DOMES * 100, domeHundredths(renderedArea));
+  const lastPart = shown % 100;
+  const count = Math.ceil(shown / 100);
   const bounds = currentOutline.getBounds();
   const center = map.project(bounds.getCenter(), REFERENCE_ZOOM);
   positions = placeDomes(projectedCoordinates(currentGeometry.feature), [center.x, center.y], count, currentGeometry.boundaryArea)
-    .map(([x, y]) => ({ x, y, ...spriteSize(y) }));
+    .map(([x, y], index) => ({ x, y, ...spriteSize(y), part: index === count - 1 && lastPart ? lastPart : 100 }));
   currentGeometry.area = renderedArea;
   currentGeometry.positionsReady = true;
   schedulePaint();
 }
 
-function overlayNote(count) {
-  if (count < 1) return '東京ドーム1個未満のため、ドームの絵は表示されません。';
-  if (count > MAX_DRAWN_DOMES) return `地図上では最大${formatCount.format(MAX_DRAWN_DOMES)}個を表示します。`;
+function overlayNote(hundredths) {
+  if (hundredths === 0) return '小数点以下2桁では0.00個分となるため、地図にドームは表示されません。';
+  if (hundredths > MAX_DRAWN_DOMES * 100) return `地図上では最大${formatCount.format(MAX_DRAWN_DOMES)}個を表示します。`;
   return '';
 }
 
@@ -513,8 +531,7 @@ function showResult() {
   get('nearby').hidden = !item || !byArea;
   if (!item) return;
   const area = byArea ? comparison.area : item.area;
-  const equivalents = area / DOME_AREA;
-  const rounded = Math.round(equivalents);
+  const hundredths = domeHundredths(area);
   get('result-kicker').hidden = !byArea;
   get('result-context').textContent = placeContext(item);
   const name = get('name');
@@ -527,14 +544,11 @@ function showResult() {
   get('park-source').hidden = !isFacility(item);
   if (isFacility(item)) get('park-source-link').href = `https://www.openstreetmap.org/${item.id}`;
   get('conversion-label').textContent = byArea ? '入力した面積の東京ドーム換算' : '東京ドーム';
-  const useFraction = byArea || equivalents < 1;
-  get('dome-prefix').textContent = equivalents < 0.005 ? '' : '約';
   const count = get('dome-count');
-  count.textContent = equivalents < 0.005 ? '<0.01' : formatCount.format(useFraction ? equivalents : rounded);
+  count.textContent = formatDomes.format(hundredths / 100);
   count.classList.toggle('compact', count.textContent.length > 6);
-  count.title = `${formatCount.format(equivalents)}個分`;
   toggle.checked = appState.overlay[appState.mode];
-  get('overlay-note').textContent = overlayNote(rounded);
+  get('overlay-note').textContent = overlayNote(hundredths);
   if (byArea) {
     get('nearby-list').replaceChildren(...comparison.nearest.map(({ item: row }) => {
       const li = document.createElement('li');
